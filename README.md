@@ -89,9 +89,9 @@ problems without stitching together separate CAD, meshing, solver, and visualiza
   solved fields, and transient frames, all in SI units
 - **OpenFOAM case export** — mesh, initial fields, fluid properties, and control/scheme dictionaries,
   ready to run, for both multi-block and unstructured meshes
-- Validated against analytic Hagen–Poiseuille pipe flow, equivalent OpenFOAM runs, and the
-  five-laboratory **FDA benchmark-nozzle** PIV dataset at throat Reynolds number 500, in both the
-  sudden-expansion and conical-diffuser directions
+- Validated against analytic Hagen–Poiseuille pipe flow, equivalent OpenFOAM runs, and
+  **FDA benchmark-nozzle** PIV measurements at throat Reynolds number 500, with five datasets
+  each for the sudden expansion and conical diffuser
 
 ## Screenshots
 
