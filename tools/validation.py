@@ -539,10 +539,10 @@ def foam_compare_maps(s, c, f, live, idx, field):
 # root, because tools/ is gitignored and the measurements are not ours to vendor.
 # The old nciphub.org home of this dataset is dead -- the domain no longer resolves.
 #
-# Unlike the OpenFOAM comparison this is not a code-to-code check: these are
-# measurements, with a real uncertainty, and the five files are five independent
-# lab datasets rather than five repeats. So nothing here reduces them to one
-# curve -- the spread between them IS the tolerance the solver has to land in.
+# The sudden-expansion study used five trials from three labs. It averaged
+# one lab's three trials first (https://doi.org/10.1115/1.4003440, section 2.6).
+# Here each file supplies up to two curves per station. The plot gives every
+# available curve equal weight and shows their pointwise range.
 PIV_DIR = HERE / "experiment"
 
 # Both Re=500 orientations use the same 12 mm inlet pipe, fluid and flow rate.
@@ -561,11 +561,8 @@ def axisim_fda_inlet_velocity(r):
     return FDA_INLET_PEAK * np.clip(shape, 0.0, None)
 
 
-# The nozzle is run in both directions, and both orientations unzip into the same
-# folder as the same five lab codes measured on a different geometry. So the
-# folder does not say which case is being compared and an unfiltered read merges
-# two geometries into one band -- silently, since it fails no check: the codes
-# look like ten labs and the stations like a union.
+# Both orientations unzip into the same folder and reuse the same dataset
+# codes. Filter by orientation to avoid combining two cases in one band.
 #
 # Profile block name (the part between "plot-profile-" and "-at-z") -> the AxiSim
 # field it should be compared against. Reynolds stress is deliberately absent: at
@@ -626,15 +623,15 @@ class Piv:
 @dataclass
 class PivBand:
     r: np.ndarray                   # common radius grid, folded so r >= 0
-    lo: np.ndarray                  # envelope over every lab and both branches
+    lo: np.ndarray                  # pointwise minimum over all curves
     hi: np.ndarray
     mean: np.ndarray
-    codes: list[str]                # labs that contributed
+    codes: list[str]                # contributing dataset codes
     ncurves: int
 
 
 def read_piv_file(path: pathlib.Path) -> PivLab:
-    """One lab's PIV file: `key value` header lines, then self-describing blocks.
+    """One PIV dataset: `key value` header lines, then self-describing blocks.
 
     A block is a name line, a count line, then that many 2-column rows. The count
     is authoritative and must be read -- the files do NOT agree on it. Codes 243,
@@ -710,7 +707,7 @@ def load_piv(folder=PIV_DIR, orientation=None, reynolds=None) -> Piv:
                             if q == "axial-velocity"}))
 
     # An unfiltered load merges two geometries into one band and fails no check:
-    # the codes look like ten labs and the stations like a union.
+    # the files look like additional trials of the same case.
     if len({(lab.orientation, lab.reynolds) for lab in keep}) > 1:
         print(f"warning: merging {piv.orientation} at Re {piv.reynolds}"
               " -- these are different cases, not repeats of one")
@@ -738,7 +735,7 @@ def trim_edge_zeros(r, v):
 
 
 def piv_curves(lab: PivLab, quantity: str, z: float, recenter=False):
-    """One lab's profile at z, as up to two (|r|, value) curves sorted by |r|.
+    """One measured profile at z, as up to two (|r|, value) curves sorted by |r|.
 
     The branches are returned separately rather than averaged. The two sides of
     the same measurement disagree by more than the fit error in places, and that
@@ -792,7 +789,7 @@ def piv_curves(lab: PivLab, quantity: str, z: float, recenter=False):
 
 
 def piv_band(piv: Piv, quantity: str, z: float, n=80, recenter=False):
-    """Envelope of every lab and both branches at one station, on a common grid.
+    """Pointwise range and mean across all available curves at one station.
 
     The labs sample r on different grids (spacing 0.107-0.189 mm) and disagree on
     where the wall is by about 0.2 mm, so the grid spans only the radii EVERY
@@ -949,7 +946,7 @@ def piv_case_check(s: Solution, piv: Piv, sample=None):
     rho, mu = s.meta["fluid"]["rho"], s.meta["fluid"]["mu"]
 
     print(f"orientation       = {piv.orientation}")
-    print(f"labs              = {', '.join(l.code for l in piv.labs)}"
+    print(f"dataset codes     = {', '.join(l.code for l in piv.labs)}"
           f"  ({len(piv.stations)} stations)")
     print(f"rho               = {rho:.6g} AxiSim vs {lab.rho:.6g} experiment"
           f"   [{100.0 * (rho / lab.rho - 1.0):+.3f}%]")
@@ -973,7 +970,7 @@ def piv_case_check(s: Solution, piv: Piv, sample=None):
 
     if any(l.rho != lab.rho or l.mu != lab.mu or l.flow != lab.flow
            for l in piv.labs):
-        print("warning: the lab files do not agree on the case conditions")
+        print("warning: the PIV files do not agree on the case conditions")
 
     if not np.isclose(lab.flow, FDA_INLET_FLOW_RATE, rtol=0.0, atol=1e-15):
         print("warning: the FDA inlet profile does not match the dataset flow rate")
@@ -983,11 +980,10 @@ def piv_report(s: Solution, piv: Piv, quantity="axial-velocity", recenter=False,
                sample=None):
     """Per-station agreement with the measurements.
 
-    Two numbers per station, deliberately. The L2 is against the mean of the labs
-    and says how far off the solver is; "in band" is the fraction of the profile
-    that lands inside the interlaboratory envelope and says whether that distance
-    is even resolvable by this experiment. A 4% L2 that is 100% in band is a pass;
-    the same 4% entirely outside the band is not.
+    L2 compares the solver with the pointwise curve mean. "In band" is the
+    fraction of sampled values inside the range of the curves at each radius.
+    A file with two usable branches contributes twice as many curves as a file
+    with one. These are descriptive statistics for the available curves.
     """
     field = PIV_FIELDS[quantity]
 
@@ -1051,7 +1047,7 @@ def piv_report(s: Solution, piv: Piv, quantity="axial-velocity", recenter=False,
 
 def piv_validation(s: Solution, piv: Piv, quantity="axial-velocity",
                    recenter=False, ncol=4, sample=None):
-    """One panel per station: interlab envelope, its mean, and AxiSim over it."""
+    """Compare AxiSim with the curve range and mean at each station."""
     field = PIV_FIELDS[quantity]
 
     if sample is None:
@@ -1071,9 +1067,9 @@ def piv_validation(s: Solution, piv: Piv, quantity="axial-velocity",
         # fill_betweenx, not fill_between: the profile is plotted with the value
         # on x and r up the y axis, so the band spans x at fixed y.
         ax.fill_betweenx(band.r * 1e3, band.lo, band.hi,
-                         color="0.75", label="labs (envelope)")
+                         color="0.75", label="curve range")
         ax.plot(band.mean, band.r * 1e3, color="0.35", lw=1.0, ls="--",
-                label="lab mean")
+                label="curve mean")
         ax.plot(a, band.r * 1e3, color="tab:red", lw=1.4, label="AxiSim")
 
         ax.set_title(f"z = {z * 1e3:+.0f} mm  ({band.ncurves} curves)", fontsize=9)
